@@ -80,7 +80,28 @@ backup/
 
 依赖：ESP-IDF v5.5（如装在 `~/esp/esp-idf`，或通过 `IDF_PATH` 指定）。
 
+### 首次环境安装（Linux / Ubuntu，支持 x86_64 与 ARM64 `aarch64`）
+
 ```bash
+# 1. 安装编译依赖（Debian / Ubuntu）
+sudo apt-get update && sudo apt-get install -y \
+  git wget flex bison gperf cmake ninja-build ccache \
+  libffi-dev libssl-dev dfu-util libusb-1.0-0 python3-venv
+
+# 2. 确认当前用户有串口权限（需在 dialout 组，修改后重新登录生效）
+# sudo usermod -aG dialout "$USER"
+
+# 3. 浅克隆 ESP-IDF v5.5 并仅安装 esp32c3 工具链（已实测支持 Linux aarch64 + Python 3.14）
+mkdir -p ~/esp
+git clone -b release/v5.5 --depth 1 --recursive --shallow-submodules \
+  https://github.com/espressif/esp-idf.git ~/esp/esp-idf
+cd ~/esp/esp-idf && ./install.sh esp32c3
+```
+
+### 编译并烧录到 ESP32-C3
+
+```bash
+tools/build.sh                # 仅编译（输出 build/agy_tv.bin）
 tools/build.sh --flash        # 构建并烧录（自动找 /dev/cu.usbmodem* 或 /dev/ttyACM*）
 tools/build.sh --monitor      # 烧录后打开串口监视（不会复位板子）
 idf.py -p <port> menuconfig   # 引脚/时钟/旋转等全部可配 (AGY TV 菜单)
@@ -92,6 +113,8 @@ idf.py -p <port> menuconfig   # 引脚/时钟/旋转等全部可配 (AGY TV 菜�
 
 ## 主机侧安装与启动
 
+> **Python 依赖**：`host/agy_tv.py hook` 仅依赖 Python 标准库（零第三方依赖）；`host/agy_tv.py bridge` 需要 `pyserial`（可 `pip install pyserial`，或直接用 ESP-IDF 虚拟环境 `~/.espressif/python_env/idf5.5_py*_env/bin/python` 运行）。
+
 ```bash
 # 1. 安装 AGY 全局 hooks（~/.gemini/config/hooks.json，所有项目自动生效）
 python3 host/install_hooks.py
@@ -99,18 +122,23 @@ python3 host/install_hooks.py
 # 或仅安装在某个工作区的 .agents/hooks.json：
 # python3 host/install_hooks.py --workspace
 
-# 2. 启动串口桥接（本地 USB 自动发现，也支持 rfc2217://；无需设备时可加 --dry-run 预览帧）
+# 2. 启动串口桥接（本地 USB 自动发现 /dev/ttyACM* 或 /dev/cu.usbmodem*，也支持 rfc2217://；无设备可加 --dry-run）
 python3 host/agy_tv.py bridge --daemon
 # 远程 RFC2217 桥接示例（也可通过环境变量 AGY_TV_PORT 指定）：
 # python3 host/agy_tv.py bridge --port 'rfc2217://127.0.0.1:4000?ign_set_control' --daemon
 
-# 3. 查看桥接状态、日志，或在线调节背光亮度（无需停止桥接）
+# 3. 验证连接、实时 AGY 状态与设备帧率统计
 python3 host/agy_tv.py status
+python3 host/agy_tv.py send "ZTV1 C get"    # 查看设备当前显示的 AGY 状态/模型/Token/步骤
+python3 host/agy_tv.py send "ZTV1 C stats"  # 查看渲染帧数、耗时与剩余堆内存
 tail -f /tmp/agy-tv.log
-python3 host/agy_tv.py bl 80         # 设置背光亮度 0..100%（实时生效）
-python3 host/agy_tv.py bl            # 查询当前亮度、原始 PWM 占空比与极性
-python3 host/agy_tv.py bl --raw 50   # 直接设置 8-bit LEDC 原始占空比 (0..256)
-python3 host/agy_tv.py bl --inv 1    # 切换背光极性（1=低电平亮/默认，0=高电平亮）
+
+# 4. 在线调节背光亮度或屏幕方向（无需停止桥接）
+python3 host/agy_tv.py bl 80                # 设置背光亮度 0..100%（实时生效）
+python3 host/agy_tv.py bl                   # 查询当前亮度、原始 PWM 占空比与极性
+python3 host/agy_tv.py bl --raw 50          # 直接设置 8-bit LEDC 原始占空比 (0..256)
+python3 host/agy_tv.py bl --inv 1           # 切换背光极性（1=低电平亮/默认，0=高电平亮）
+python3 host/agy_tv.py send "ZTV1 C rot=0"  # 旋转屏幕方向 (0..3)
 ```
 
 - Hooks 严格遵循 AGY `hooks.json` 契约：`PreToolUse` 返回 `{"decision": "allow"}`（交给默认权限策略，**绝不**绕过授权确认），`Stop` 返回 `{"decision": "stop"}`，其余返回 `{}`，永远 exit 0，桥接未开或板子未插都不会阻塞 AGY。
